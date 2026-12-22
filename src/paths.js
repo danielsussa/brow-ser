@@ -1,12 +1,15 @@
-// Onde TODO o estado do browser mora. A regra é literal: nada fora desta pasta.
+// Where ALL of the browser's state lives. The rule is literal: nothing outside
+// this folder.
 //
-// `.brow/` nasce no diretório de onde você rodou o brow — sem procurar pra cima,
-// sem herdar o daemon de um repo pai. Rodou em outra pasta, é outro browser:
-// outro processo, outro perfil, outro socket. `$BROW_HOME` sobrescreve.
+// `.brow/` is created in the directory you ran brow from: no searching upward,
+// no inheriting the daemon of a parent repo. Run it in another folder and it is
+// another browser: another process, another profile, another socket.
+// `$BROW_HOME` overrides.
 //
-// Sessões nomeadas moram em `.brow/sessions/<nome>/`, com o mesmo layout da
-// raiz: cada uma é outro daemon, outro Chrome, outro perfil. A sessão
-// "default" é a própria `.brow/` — quem nunca passa sessão não vê diferença.
+// Named sessions live in `.brow/sessions/<name>/`, with the same layout as the
+// root: each one is another daemon, another Chrome, another profile. The
+// "default" session is `.brow/` itself, so whoever never passes a session sees
+// no difference.
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +23,7 @@ export function resolveStateDir(cwd = process.cwd()) {
 export const STATE_DIR = resolveStateDir();
 export const SESSIONS_DIR = join(STATE_DIR, "sessions");
 
-/** Layout de uma pasta de estado. Vale pra raiz e pra cada sessão. */
+/** Layout of a state folder. Applies to the root and to each session. */
 export function layout(dir) {
   return {
     STATE_DIR: dir,
@@ -31,9 +34,9 @@ export function layout(dir) {
     LOG_FILE: join(dir, "daemon.log"),
     SHOTS_DIR: join(dir, "shots"),
     DOWNLOADS_DIR: join(dir, "downloads"),
-    // Sandbox de ambiente do Chrome: sem isso ele escreve crashpad em
-    // ~/.config/google-chrome, cert DB em ~/.local/share/pki, cache do dconf e um
-    // scoped dir em /tmp — tudo compartilhado com qualquer outro Chrome da máquina.
+    // Chrome's environment sandbox: without this it writes crashpad to
+    // ~/.config/google-chrome, the cert DB to ~/.local/share/pki, the dconf cache
+    // and a scoped dir to /tmp, all shared with every other Chrome on the machine.
     CHROME_HOME: join(dir, "home"),
     CHROME_TMP: join(dir, "tmp"),
     CHROME_RUN: join(dir, "run"),
@@ -55,25 +58,25 @@ export const {
   CRASH_DIR,
 } = layout(STATE_DIR);
 
-// Curto de propósito: o caminho do unix socket tem teto de ~108 bytes.
+// Short on purpose: a unix socket path is capped at ~108 bytes.
 const SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
 
-/** Normaliza o nome da sessão. Vazio/omitido = `$BROW_SESSION` ou "default". */
+/** Normalizes the session name. Empty/omitted = `$BROW_SESSION` or "default". */
 export function sessionName(name) {
   const n = name == null || name === "" ? process.env.BROW_SESSION || "default" : String(name);
   if (!SESSION_RE.test(n)) {
-    throw new Error(`nome de sessão inválido: ${JSON.stringify(n)} (letras, números, _ . -; até 32 chars)`);
+    throw new Error(`invalid session name: ${JSON.stringify(n)} (letters, numbers, _ . -; up to 32 chars)`);
   }
   return n;
 }
 
-/** Caminhos de uma sessão, mais o nome já normalizado. */
+/** A session's paths, plus the normalized name. */
 export function sessionPaths(name) {
   const session = sessionName(name);
   return { session, ...layout(session === "default" ? STATE_DIR : join(SESSIONS_DIR, session)) };
 }
 
-/** Sessões que já existem em disco ("default" sempre vem primeiro). */
+/** Sessions that already exist on disk ("default" always comes first). */
 export function listSessions() {
   const names = ["default"];
   if (existsSync(SESSIONS_DIR)) {
@@ -84,7 +87,7 @@ export function listSessions() {
   return names;
 }
 
-/** Cria a árvore de uma pasta de estado. Idempotente. */
+/** Creates a state folder's tree. Idempotent. */
 export function ensureStateDir(dir = STATE_DIR) {
   const p = layout(dir);
   mkdirSync(dir, { recursive: true });

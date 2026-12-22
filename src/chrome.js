@@ -1,5 +1,5 @@
-// Localiza e sobe UM Chrome, com tudo apontando pra dentro da pasta:
-// perfil, cache, downloads, crash dumps. Sem porta de debug — só o pipe.
+// Finds and starts ONE Chrome, with everything pointing inside the folder:
+// profile, cache, downloads, crash dumps. No debug port, only the pipe.
 import { spawn } from "node:child_process";
 import { accessSync, constants, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ const CANDIDATES = [
 ].filter(Boolean);
 
 function playwrightCacheChrome() {
-  // Se o Playwright já baixou um Chromium nesta máquina, serve de fallback.
+  // If Playwright already downloaded a Chromium on this machine, it works as a fallback.
   const base = join(homedir(), ".cache", "ms-playwright");
   try {
     const dirs = readdirSync(base)
@@ -56,7 +56,7 @@ export function findChrome() {
   const pw = playwrightCacheChrome();
   if (pw) return pw;
   throw new Error(
-    "chrome não encontrado. Instale google-chrome/chromium ou aponte $BROW_CHROME pro binário."
+    "chrome not found. Install google-chrome/chromium or point $BROW_CHROME at the binary."
   );
 }
 
@@ -84,7 +84,7 @@ function baseArgs({ headless, width, height }) {
     "--password-store=basic",
     "--use-mock-keychain",
     "--hide-crash-restore-bubble",
-    // Sem isto o crashpad grava numa base compartilhada em ~/.config/google-chrome.
+    // Without this crashpad writes to a shared database in ~/.config/google-chrome.
     "--disable-crash-reporter",
     `--crash-dumps-dir=${CRASH_DIR}`,
     `--disk-cache-dir=${join(PROFILE_DIR, "Cache")}`,
@@ -99,11 +99,11 @@ function baseArgs({ headless, width, height }) {
 }
 
 /**
- * Ambiente do Chrome apontando inteiro pra dentro de `.brow/`. Flag de linha de
- * comando não cobre tudo: crashpad, NSS cert DB, cache do dconf e scoped dirs
- * saem por HOME/XDG/TMPDIR. Redirecionando a raiz, todos caem na pasta.
- * DBUS também sai da jogada — sem ele o Chrome não encosta no bus da sessão do
- * usuário (e já usamos password-store=basic, então não faz falta).
+ * Chrome's environment pointing entirely inside `.brow/`. Command-line flags
+ * don't cover everything: crashpad, the NSS cert DB, the dconf cache and scoped
+ * dirs go through HOME/XDG/TMPDIR. Redirecting the root makes them all land in
+ * the folder. DBUS is taken out too: without it Chrome does not touch the
+ * user's session bus (and we already use password-store=basic, so it isn't missed).
  */
 function containedEnv() {
   const env = { ...process.env };
@@ -139,8 +139,8 @@ function spawnChrome(bin, args) {
 }
 
 /**
- * Sobe o Chrome. Se morrer nos primeiros segundos por sandbox (comum em
- * WSL/container sem user namespaces), tenta de novo com --no-sandbox.
+ * Starts Chrome. If it dies in the first seconds because of the sandbox (common
+ * on WSL/containers without user namespaces), it retries with --no-sandbox.
  */
 export async function launchChrome({ headless = true, width = 1280, height = 800 } = {}) {
   ensureStateDir();
@@ -155,7 +155,7 @@ export async function launchChrome({ headless = true, width = 1280, height = 800
       const onExit = (code) => {
         if (settled) return;
         settled = true;
-        const err = new Error(`chrome morreu no boot (code=${code})\n${getStderr().trim()}`);
+        const err = new Error(`chrome died on boot (code=${code})\n${getStderr().trim()}`);
         err.stderr = getStderr();
         reject(err);
       };
@@ -165,7 +165,7 @@ export async function launchChrome({ headless = true, width = 1280, height = 800
         settled = true;
         reject(e);
       });
-      // Sem exit imediato = subiu. O pipe CDP confirma logo depois.
+      // No immediate exit = it started. The CDP pipe confirms right after.
       setTimeout(() => {
         if (settled) return;
         settled = true;

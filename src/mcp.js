@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Servidor MCP (stdio, JSON-RPC 2.0 por linha). Zero deps — o SDK do MCP não
-// paga o próprio peso pra 16 tools sem prompts nem resources.
+// MCP server (stdio, JSON-RPC 2.0 per line). Zero deps: the MCP SDK isn't
+// worth its weight for 16 tools with no prompts or resources.
 //
-// Registrar no .mcp.json do repo que usa o browser:
+// Register it in the .mcp.json of the repo that uses the browser:
 //   { "mcpServers": { "brow": { "command": "node", "args": ["<path>/src/mcp.js"] } } }
 import { createInterface } from "node:readline";
 import { Session, sessions, stopSession } from "./client.js";
 import { STATE_DIR, sessionName } from "./paths.js";
 
-// Uma conexão por sessão. Cada sessão é um daemon/Chrome/perfil separado, então
-// dois agentes (ou duas tarefas) não brigam pela mesma aba.
+// One connection per session. Each session is a separate daemon/Chrome/profile,
+// so two agents (or two tasks) don't fight over the same tab.
 const conns = new Map();
 function conn(name) {
   const key = sessionName(name);
@@ -21,137 +21,137 @@ const s = (desc, extra = {}) => ({ type: "string", description: desc, ...extra }
 const b = (desc) => ({ type: "boolean", description: desc });
 const n = (desc) => ({ type: "number", description: desc });
 
-const REF = s("ref do elemento: o `id` sequencial ou o `sid` estável vindos de browser_snapshot");
+const REF = s("element ref: the sequential `id` or the stable `sid` from browser_snapshot");
 
 const TOOLS = [
   {
     name: "browser_navigate",
-    description: "Navega a aba única para uma URL e espera a página assentar.",
-    inputSchema: { type: "object", properties: { url: s("URL (aceita 'example.com')"), noWait: b("pula a espera de settle") }, required: ["url"] },
+    description: "Navigates the single tab to a URL and waits for the page to settle.",
+    inputSchema: { type: "object", properties: { url: s("URL (accepts 'example.com')"), noWait: b("skip the settle wait") }, required: ["url"] },
     cmd: (a) => ["navigate", { url: a.url, noWait: a.noWait }],
   },
   {
     name: "browser_snapshot",
     description:
-      "Estado da página para o agente: elementos interativos (com id sequencial e sid estável que sobrevive a re-render) mais o texto visível. Chame isto antes de clicar/digitar.",
+      "Page state for the agent: interactive elements (with a sequential id and a stable sid that survives re-renders) plus the visible text. Call this before clicking/typing.",
     inputSchema: { type: "object", properties: {} },
     cmd: () => ["snapshot", {}],
   },
   {
     name: "browser_click",
-    description: "Clica um elemento por ref. Usa mouse real; cai em dispatch JS se o ponto estiver coberto.",
-    inputSchema: { type: "object", properties: { ref: REF, noWait: b("pula a espera de settle") }, required: ["ref"] },
+    description: "Clicks an element by ref. Uses the real mouse; falls back to JS dispatch if the point is covered.",
+    inputSchema: { type: "object", properties: { ref: REF, noWait: b("skip the settle wait") }, required: ["ref"] },
     cmd: (a) => ["click", { ref: a.ref, noWait: a.noWait }],
   },
   {
     name: "browser_click_label",
-    description: "Clica o elemento cujo label casa com o regex. Entre empates prefere o label mais curto.",
+    description: "Clicks the element whose label matches the regex. Among ties it prefers the shortest label.",
     inputSchema: {
       type: "object",
-      properties: { pattern: s("regex, ex: '^Continuar$'"), strict: b("erra se houver mais de um match"), noWait: b("") },
+      properties: { pattern: s("regex, e.g. '^Continue$'"), strict: b("fail if there is more than one match"), noWait: b("") },
       required: ["pattern"],
     },
     cmd: (a) => ["clickLabel", { pattern: a.pattern, strict: a.strict, noWait: a.noWait }],
   },
   {
     name: "browser_type",
-    description: "Digita num campo. Input real (React/Vue/Lexical enxergam como digitação humana).",
+    description: "Types into a field. Real input (React/Vue/Lexical see it as human typing).",
     inputSchema: {
       type: "object",
-      properties: { ref: REF, text: s("texto"), clear: b("limpa antes (default true)"), noWait: b("") },
+      properties: { ref: REF, text: s("text"), clear: b("clear first (default true)"), noWait: b("") },
       required: ["ref", "text"],
     },
     cmd: (a) => ["type", { ref: a.ref, text: a.text, clear: a.clear, noWait: a.noWait }],
   },
   {
     name: "browser_press",
-    description: "Pressiona uma tecla: Enter, Tab, Escape, Arrow*, Space, Home, End, PageUp/Down, ou um único caractere.",
-    inputSchema: { type: "object", properties: { key: s("tecla"), noWait: b("") }, required: ["key"] },
+    description: "Presses a key: Enter, Tab, Escape, Arrow*, Space, Home, End, PageUp/Down, or a single character.",
+    inputSchema: { type: "object", properties: { key: s("key"), noWait: b("") }, required: ["key"] },
     cmd: (a) => ["press", { key: a.key, noWait: a.noWait }],
   },
   {
     name: "browser_hover",
-    description: "Passa o mouse sobre um elemento (revela menu/tooltip que só aparece no hover).",
+    description: "Hovers the mouse over an element (reveals a menu/tooltip that only shows on hover).",
     inputSchema: { type: "object", properties: { ref: REF }, required: ["ref"] },
     cmd: (a) => ["hover", { ref: a.ref }],
   },
   {
     name: "browser_see",
-    description: "Screenshot da viewport (ou de um elemento) já redimensionado, para você OLHAR a página.",
-    inputSchema: { type: "object", properties: { ref: s("opcional: recorta neste elemento"), maxPx: n("lado maior, default 512") } },
+    description: "Screenshot of the viewport (or of one element), already resized, for you to LOOK at the page.",
+    inputSchema: { type: "object", properties: { ref: s("optional: crop to this element"), maxPx: n("longest side, default 512") } },
     cmd: (a) => ["see", { ref: a.ref, maxPx: a.maxPx }],
     image: true,
   },
   {
     name: "browser_wait_label",
-    description: "Espera um elemento com este label aparecer. Use no lugar de sleep depois de uma ação que muda de tela.",
-    inputSchema: { type: "object", properties: { pattern: s("regex do label"), timeoutMs: n("default 15000") }, required: ["pattern"] },
+    description: "Waits for an element with this label to appear. Use it instead of sleep after an action that changes screens.",
+    inputSchema: { type: "object", properties: { pattern: s("label regex"), timeoutMs: n("default 15000") }, required: ["pattern"] },
     cmd: (a) => ["waitLabel", { pattern: a.pattern, timeoutMs: a.timeoutMs }],
   },
   {
     name: "browser_wait_until",
-    description: "Faz polling de uma expressão JS até virar truthy. Tolera navegação no meio.",
-    inputSchema: { type: "object", properties: { expression: s("expressão JS"), timeoutMs: n("default 15000") }, required: ["expression"] },
+    description: "Polls a JS expression until it becomes truthy. Tolerates navigation in between.",
+    inputSchema: { type: "object", properties: { expression: s("JS expression"), timeoutMs: n("default 15000") }, required: ["expression"] },
     cmd: (a) => ["waitUntil", { expression: a.expression, timeoutMs: a.timeoutMs }],
   },
   {
     name: "browser_wait_request",
     description:
-      "Espera uma chamada de rede terminar e devolve o status HTTP. Padrão glob ('*/api/submit*') ou /regex/. Pega também requests que acabaram de terminar.",
+      "Waits for a network call to finish and returns the HTTP status. Glob pattern ('*/api/submit*') or /regex/. Also catches requests that have just finished.",
     inputSchema: {
       type: "object",
-      properties: { pattern: s("glob ou /regex/"), method: s("filtro de método HTTP"), timeoutMs: n("default 30000"), matchRecentMs: n("default 3000") },
+      properties: { pattern: s("glob or /regex/"), method: s("HTTP method filter"), timeoutMs: n("default 30000"), matchRecentMs: n("default 3000") },
       required: ["pattern"],
     },
     cmd: (a) => ["waitRequest", { pattern: a.pattern, method: a.method, timeoutMs: a.timeoutMs, matchRecentMs: a.matchRecentMs }],
   },
   {
     name: "browser_exec",
-    description: "Avalia uma expressão JS na página e devolve o resultado em JSON.",
-    inputSchema: { type: "object", properties: { expression: s("expressão JS") }, required: ["expression"] },
+    description: "Evaluates a JS expression in the page and returns the result as JSON.",
+    inputSchema: { type: "object", properties: { expression: s("JS expression") }, required: ["expression"] },
     cmd: (a) => ["exec", { expression: a.expression }],
   },
   {
     name: "browser_history",
-    description: "Volta, avança ou recarrega a aba.",
+    description: "Goes back, forward, or reloads the tab.",
     inputSchema: { type: "object", properties: { action: { type: "string", enum: ["back", "forward", "reload"] } }, required: ["action"] },
     cmd: (a) => [a.action, {}],
   },
   {
     name: "browser_status",
-    description: "URL, título e quantas requisições estão em voo agora.",
+    description: "URL, title and how many requests are in flight right now.",
     inputSchema: { type: "object", properties: {} },
     cmd: () => ["status", {}],
   },
   {
     name: "browser_sessions",
-    description: "Lista as sessões desta pasta (cada uma é um Chrome separado, com perfil e aba próprios) e quais estão de pé.",
+    description: "Lists this folder's sessions (each one is a separate Chrome, with its own profile and tab) and which are up.",
     inputSchema: { type: "object", properties: {} },
     run: () => sessions(),
     global: true,
   },
   {
     name: "browser_close",
-    description: "Fecha o Chrome de uma sessão. O perfil (cookies, logins) fica no disco; a próxima chamada sobe de novo.",
+    description: "Closes a session's Chrome. The profile (cookies, logins) stays on disk; the next call starts it again.",
     inputSchema: { type: "object", properties: {} },
     run: async (a) => {
       const name = sessionName(a.session);
       conns.get(name)?.close();
       conns.delete(name);
-      return (await stopSession(name)) ? `sessão ${name} fechada` : `sessão ${name} não estava rodando`;
+      return (await stopSession(name)) ? `session ${name} closed` : `session ${name} was not running`;
     },
   },
 ];
 
 const SESSION = s(
-  "opcional: nome da sessão (letras, números, _ . -). Cada sessão é um Chrome separado, com perfil, cookies e aba próprios — use uma por tarefa paralela. Omitido = sessão default"
+  "optional: session name (letters, numbers, _ . -). Each session is a separate Chrome, with its own profile, cookies and tab: use one per parallel task. Omitted = default session"
 );
 for (const t of TOOLS) if (!t.global) t.inputSchema.properties.session = SESSION;
 
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
-// stdin pode fechar com chamadas ainda em voo (o daemon leva segundos num
-// wait-request). Só saímos quando não há nada pendente.
+// stdin can close with calls still in flight (the daemon takes seconds on a
+// wait-request). We only exit when nothing is pending.
 let pending = 0;
 let stdinClosed = false;
 const maybeExit = () => {
@@ -163,7 +163,7 @@ const fail = (id, code, message) => out({ jsonrpc: "2.0", id, error: { code, mes
 
 async function callTool(id, params) {
   const tool = BY_NAME.get(params?.name);
-  if (!tool) return fail(id, -32602, `tool desconhecida: ${params?.name}`);
+  if (!tool) return fail(id, -32602, `unknown tool: ${params?.name}`);
   const args = params.arguments ?? {};
   pending++;
   try {
@@ -185,7 +185,7 @@ async function callTool(id, params) {
     const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
     return reply(id, { content: [{ type: "text", text: text ?? "null" }] });
   } catch (e) {
-    return reply(id, { content: [{ type: "text", text: `erro: ${e?.message ?? e}` }], isError: true });
+    return reply(id, { content: [{ type: "text", text: `error: ${e?.message ?? e}` }], isError: true });
   } finally {
     pending--;
     maybeExit();
@@ -201,14 +201,14 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     return;
   }
   const { id, method, params } = msg;
-  if (id == null) return; // notificação: nada a responder
+  if (id == null) return; // notification: nothing to reply
 
   switch (method) {
     case "initialize":
       return reply(id, {
         protocolVersion: params?.protocolVersion ?? "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "brow", version: "0.1.0", description: `browser contido em ${STATE_DIR}: uma aba por sessão, sessões isoladas entre si` },
+        serverInfo: { name: "brow", version: "0.1.0", description: `browser contained in ${STATE_DIR}: one tab per session, sessions isolated from each other` },
       });
     case "tools/list":
       return reply(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
@@ -217,7 +217,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     case "ping":
       return reply(id, {});
     default:
-      return fail(id, -32601, `método não suportado: ${method}`);
+      return fail(id, -32601, `unsupported method: ${method}`);
   }
 });
 

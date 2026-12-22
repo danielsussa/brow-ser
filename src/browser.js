@@ -1,13 +1,13 @@
-// A aba. UMA. Toda a superfície do protocolo mora aqui.
+// The tab. ONE. The whole protocol surface lives here.
 //
-// Regras que definem esse browser:
-//  - Uma aba só. Popup/target=_blank viram navegação na mesma aba (guard em JS)
-//    e o que escapar é fechado pelo watchdog de Target.targetCreated.
-//  - Input REAL (Input.dispatchMouseEvent/KeyEvent) como caminho primário, com
-//    fallback pra dispatch JS quando o hit-test falha (overlay, elemento fora
-//    da viewport). Isso é o que faz clique em card JSF/SPA funcionar sem
-//    conhecer o framework.
-//  - Nada de estado global: perfil, downloads e screenshots dentro de .brow/.
+// The rules that define this browser:
+//  - A single tab. Popup/target=_blank become navigation in the same tab (JS
+//    guard) and whatever escapes is closed by the Target.targetCreated watchdog.
+//  - REAL input (Input.dispatchMouseEvent/KeyEvent) as the primary path, with a
+//    fallback to JS dispatch when the hit-test fails (overlay, element outside
+//    the viewport). This is what makes clicking a JSF/SPA card work without
+//    knowing the framework.
+//  - No global state: profile, downloads and screenshots inside .brow/.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Cdp } from "./cdp.js";
@@ -47,14 +47,14 @@ const KEYS = {
   Space: { key: " ", code: "Space", keyCode: 32, text: " " },
 };
 
-// Tunáveis por env: o default serve o caso comum, página estranha se ajusta
-// sem mexer em código.
+// Tunable by env: the default serves the common case, and an odd page can be
+// adjusted without touching code.
 const SETTLE_TIMEOUT = Number(process.env.BROW_SETTLE_TIMEOUT ?? 8000);
 const QUIET_MS = Number(process.env.BROW_QUIET_MS ?? 250);
 const DOM_GRACE_MS = Number(process.env.BROW_DOM_GRACE_MS ?? 600);
-// Depois do último fetch/XHR, o render costuma vir num setTimeout curto. Sem
-// poder instrumentar timers da página (seria detectável), a rede só conta como
-// quieta depois desse eco.
+// After the last fetch/XHR, the render usually comes in a short setTimeout.
+// Since we can't instrument the page's timers (it would be detectable), the
+// network only counts as quiet after this echo.
 const NET_ECHO_MS = Number(process.env.BROW_NET_ECHO_MS ?? 500);
 const LOAD_TIMEOUT = Number(process.env.BROW_LOAD_TIMEOUT ?? 15000);
 
@@ -63,7 +63,7 @@ const isApi = (r) => r.type === "XHR" || r.type === "Fetch";
 
 const DESTROYED = /Execution context was destroyed|Cannot find context|Inspected target navigated|Session with given id not found/i;
 
-/** glob (ex: `*` + `/api/`) ou /regex/flags → RegExp */
+/** glob (e.g. `*` + `/api/`) or /regex/flags → RegExp */
 export function toRegExp(pattern) {
   const m = /^\/(.*)\/([a-z]*)$/s.exec(pattern);
   if (m) return new RegExp(m[1], m[2]);
@@ -79,15 +79,15 @@ export class Browser {
     this.sessionId = null;
     this.targetId = null;
     this.startedAt = Date.now();
-    /** ring buffer de requests terminados */
+    /** ring buffer of finished requests */
     this.finished = [];
     this.inflight = new Map();
     this.netWaiters = new Set();
-    /** fim do último fetch/XHR (base do eco de rede no settled) */
+    /** end of the last fetch/XHR (base of the network echo in settled) */
     this.lastApiEnd = 0;
-    /** executionContextId do mundo isolado no frame principal (cache) */
+    /** executionContextId of the isolated world in the main frame (cache) */
     this.trackerCtx = null;
-    /** commit do documento atual: request de antes disso é do doc anterior */
+    /** commit of the current document: a request from before it belongs to the previous doc */
     this.docStart = 0;
   }
 
@@ -108,7 +108,7 @@ export class Browser {
   async #attach() {
     const { targetInfos } = await this.cdp.send("Target.getTargets");
     const page = targetInfos.find((t) => t.type === "page");
-    if (!page) throw new Error("chrome subiu sem nenhuma aba");
+    if (!page) throw new Error("chrome started with no tab");
     this.targetId = page.targetId;
     const { sessionId } = await this.cdp.send("Target.attachToTarget", {
       targetId: page.targetId,
@@ -132,7 +132,7 @@ export class Browser {
   #onEvent(method, params, sid) {
     if (method === "Target.targetCreated") this.#guardSingleTab(params.targetInfo);
     if (sid !== this.sessionId) return;
-    // o "sair da página?" trava a aba (e todo comando seguinte) até alguém responder: nav já é a resposta
+    // the "leave page?" dialog blocks the tab (and every following command) until someone answers: nav is already the answer
     if (method === "Page.javascriptDialogOpening" && params.type === "beforeunload") {
       this.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
       return;
@@ -172,7 +172,7 @@ export class Browser {
     }
   }
 
-  /** Aba nova é estado não-endereçável: adota a URL e fecha o alvo. */
+  /** A new tab is unaddressable state: adopt its URL and close the target. */
   async #guardSingleTab(info) {
     if (!info || info.type !== "page" || info.targetId === this.targetId) return;
     try {
@@ -186,7 +186,7 @@ export class Browser {
       await this.cdp.send("Target.closeTarget", { targetId: info.targetId }).catch(() => {});
       if (url && url !== "about:blank") await this.navigate(url, { noWait: true });
     } catch {
-      /* watchdog nunca derruba o daemon */
+      /* the watchdog never takes the daemon down */
     }
   }
 
@@ -194,7 +194,7 @@ export class Browser {
     return this.cdp.send(method, params, this.sessionId);
   }
 
-  /** Quantas abas o Chrome tem de fato. Deve ser sempre 1 — é o invariante. */
+  /** How many tabs Chrome really has. It must always be 1: that is the invariant. */
   async pageTargets() {
     const { targetInfos } = await this.cdp.send("Target.getTargets");
     return targetInfos.filter((t) => t.type === "page").map((t) => t.url);
@@ -202,7 +202,7 @@ export class Browser {
 
   // --- eval ----------------------------------------------------------------
 
-  /** Runtime.evaluate com unwrap de exceção e tolerância a navegação no meio. */
+  /** Runtime.evaluate with exception unwrapping and tolerance to navigation in between. */
   async eval(expression, { awaitPromise = true, retries = 1 } = {}) {
     try {
       const r = await this.send("Runtime.evaluate", {
@@ -226,10 +226,10 @@ export class Browser {
   }
 
   /**
-   * Runtime.evaluate no mundo isolado do tracker. O contexto vem de
-   * Page.createIsolatedWorld com o mesmo worldName do
-   * addScriptToEvaluateOnNewDocument — o Chrome reusa o mundo pelo nome, então
-   * o `window.__brow` de lá é o que o BOOTSTRAP instalou. Sem Runtime.enable.
+   * Runtime.evaluate in the tracker's isolated world. The context comes from
+   * Page.createIsolatedWorld with the same worldName as
+   * addScriptToEvaluateOnNewDocument. Chrome reuses the world by name, so the
+   * `window.__brow` there is the one BOOTSTRAP installed. No Runtime.enable.
    */
   async #evalTracker(expression) {
     for (let attempt = 0; ; attempt++) {
@@ -257,31 +257,31 @@ export class Browser {
     }
   }
 
-  /** fetch/XHR em voo (o que o site espera antes de renderizar) */
+  /** in-flight fetch/XHR (what the site waits for before rendering) */
   apiInFlight() {
     let n = 0;
     for (const r of this.inflight.values()) if (isApi(r) && r.start >= this.docStart) n++;
     return n;
   }
 
-  /** Entrega arquivos locais a um <input type=file> (o 1º que casa com `selector`), como o seletor do sistema. */
+  /** Hands local files to an <input type=file> (the first that matches `selector`), like the system file picker. */
   async upload(selector, files) {
     const r = await this.send("Runtime.evaluate", {
       expression: `document.querySelector(${JSON.stringify(selector)})`,
     });
     const objectId = r.result?.objectId;
-    if (!objectId) throw new Error(`nenhum elemento casa com ${selector}`);
+    if (!objectId) throw new Error(`no element matches ${selector}`);
     await this.send("DOM.setFileInputFiles", { files, objectId });
     return { ok: true, files: files.length };
   }
 
-  // --- contrato "página pronta" -------------------------------------------
+  // --- "page ready" contract ----------------------------------------------
 
   /**
-   * Settled = fontes carregadas + zero fetch/XHR em voo por `quietMs` (e
-   * `NET_ECHO_MS` desde o último terminar, pro render que vem num timer curto)
-   * + zero mutação de DOM por `quietMs`. Heurística declarada: devolve o motivo
-   * da saída em vez de fingir certeza.
+   * Settled = fonts loaded + zero in-flight fetch/XHR for `quietMs` (and
+   * `NET_ECHO_MS` since the last one finished, for the render that comes in a
+   * short timer) + zero DOM mutation for `quietMs`. A declared heuristic: it
+   * returns the reason it stopped instead of faking certainty.
    */
   async settled({ timeout = SETTLE_TIMEOUT, quietMs = QUIET_MS, domGraceMs = DOM_GRACE_MS } = {}) {
     const start = Date.now();
@@ -294,7 +294,7 @@ export class Browser {
     while (Date.now() - start < timeout) {
       let lastMut = await this.#evalTracker(TRACKER_READ).catch(() => null);
       if (lastMut == null) {
-        // documento que nasceu antes do attach (ou mundo recriado): instala agora
+        // document born before the attach (or world recreated): install now
         await this.#evalTracker(BOOTSTRAP).catch(() => {});
         lastMut = await this.#evalTracker(TRACKER_READ).catch(() => null);
       }
@@ -311,9 +311,10 @@ export class Browser {
         reason = "quiet";
         break;
       }
-      // Página com ticker/animação nunca deixa o DOM quieto. Sem esse teto,
-      // toda ação pagaria o timeout inteiro. Com a rede quieta já esperamos o
-      // que dava: devolve com o motivo na cara em vez de travar 8s.
+      // A page with a ticker/animation never lets the DOM go quiet. Without
+      // this ceiling, every action would pay the whole timeout. With the network
+      // quiet we already waited what we could: return with the reason up front
+      // instead of hanging for 8s.
       if (netQuiet && now - quietSince >= quietMs + domGraceMs) {
         reason = "dom-busy";
         break;
@@ -328,12 +329,12 @@ export class Browser {
     return this.settled();
   }
 
-  // --- navegação -----------------------------------------------------------
+  // --- navigation ----------------------------------------------------------
 
   /**
-   * Esperamos DOMContentLoaded, não o evento `load`: em site cheio de anúncio o
-   * `load` fica pendurado por dezenas de segundos sem que a página esteja menos
-   * pronta. O que de fato diz "dá pra agir" é o settled logo depois.
+   * We wait for DOMContentLoaded, not the `load` event: on an ad-heavy site
+   * `load` hangs for tens of seconds without the page being any less ready.
+   * What really says "you can act" is the settled right after.
    */
   async navigate(url, { noWait = false, timeout = LOAD_TIMEOUT } = {}) {
     const target = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
@@ -345,7 +346,7 @@ export class Browser {
           .catch(() => "load-timeout");
     const r = await this.send("Page.navigate", { url: target });
     if (r.errorText && r.errorText !== "net::ERR_ABORTED") {
-      throw new Error(`navigate falhou: ${r.errorText} (${target})`);
+      throw new Error(`navigate failed: ${r.errorText} (${target})`);
     }
     const loaded = ready ? await ready : "skipped";
     const settled = await this.#afterAction(noWait);
@@ -393,10 +394,10 @@ export class Browser {
   }
 
   /**
-   * Roda o lookup; se o ref não existir, re-marca a página (snapshot é
-   * idempotente e só escreve atributos) e tenta de novo. Isso deixa
-   * `nav` → `click <sid>` funcionar sem um `snap` explícito no meio: o sid é
-   * determinístico, então ele resolve assim que a marcação existe.
+   * Runs the lookup; if the ref does not exist, re-marks the page (snapshot is
+   * idempotent and only writes attributes) and tries again. This lets
+   * `nav` → `click <sid>` work without an explicit `snap` in between: the sid is
+   * deterministic, so it resolves as soon as the marking exists.
    */
   async #lookup(js, ref) {
     const first = await this.eval(js, { awaitPromise: false });
@@ -405,23 +406,23 @@ export class Browser {
     return this.eval(js, { awaitPromise: false });
   }
 
-  // --- ações ---------------------------------------------------------------
+  // --- actions -------------------------------------------------------------
 
   /**
-   * Click. Caminho primário = mouse REAL no centro do elemento (passa por
-   * hit-test, dispara handlers proprietários que só ouvem input nativo).
-   * Se o ponto estiver ocupado por outro elemento ou fora da viewport, cai no
-   * dispatch JS com resolução de wrapper→descendente clicável.
+   * Click. Primary path = a REAL mouse at the element's center (goes through
+   * hit-testing, fires proprietary handlers that only listen for native input).
+   * If the point is taken by another element or outside the viewport, it falls
+   * back to JS dispatch with wrapper→clickable descendant resolution.
    */
   async click(ref, { noWait = false } = {}) {
     const probe = await this.#lookup(probeJs(ref), ref);
-    if (!probe || !probe.found) throw new Error(`ref não encontrado: ${ref}`);
+    if (!probe || !probe.found) throw new Error(`ref not found: ${ref}`);
     let via = "real";
     if (probe.inView && probe.hitOk) {
       await this.#mouse(probe.x, probe.y);
     } else {
       const r = await this.eval(clickJs(ref), { awaitPromise: false });
-      if (!r?.ok) throw new Error(r?.error ?? "click falhou");
+      if (!r?.ok) throw new Error(r?.error ?? "click failed");
       via = "js";
     }
     const settled = await this.#afterAction(noWait);
@@ -437,31 +438,31 @@ export class Browser {
 
   async hover(ref) {
     const probe = await this.#lookup(probeJs(ref), ref);
-    if (!probe || !probe.found) throw new Error(`ref não encontrado: ${ref}`);
+    if (!probe || !probe.found) throw new Error(`ref not found: ${ref}`);
     if (probe.inView) {
       await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: probe.x, y: probe.y, buttons: 0 });
       return { ok: true, via: "real", label: probe.label };
     }
     const r = await this.eval(hoverJs(ref), { awaitPromise: false });
-    if (!r?.ok) throw new Error(r?.error ?? "hover falhou");
+    if (!r?.ok) throw new Error(r?.error ?? "hover failed");
     return { ok: true, via: "js", label: probe.label };
   }
 
   /**
-   * Type. Foca via JS, insere via Input.insertText (input real — React/Vue/
-   * Lexical enxergam como digitação de gente). Se o valor não bater no fim,
-   * cai no setter nativo + input/change.
+   * Type. Focuses via JS, inserts via Input.insertText (real input: React/Vue/
+   * Lexical see it as a person typing). If the value does not match at the end,
+   * it falls back to the native setter + input/change.
    */
   async type(ref, text, { clear = true, noWait = false } = {}) {
     const f = await this.#lookup(focusJs(ref, { clear }), ref);
-    if (!f?.ok) throw new Error(f?.error ?? `ref não encontrado: ${ref}`);
+    if (!f?.ok) throw new Error(f?.error ?? `ref not found: ${ref}`);
     let via = "real";
     if (text) await this.send("Input.insertText", { text });
     const got = await this.eval(readValueJs(ref), { awaitPromise: false }).catch(() => null);
     const expected = clear ? text : null;
     if (expected !== null && got !== null && got !== expected) {
       const r = await this.eval(setValueJs(ref, text), { awaitPromise: false });
-      if (!r?.ok) throw new Error(r?.error ?? "type falhou");
+      if (!r?.ok) throw new Error(r?.error ?? "type failed");
       via = "js";
     }
     const settled = await this.#afterAction(noWait);
@@ -470,14 +471,14 @@ export class Browser {
 
   async paste(ref, text, { noWait = false } = {}) {
     const r = await this.#lookup(pasteJs(ref, text), ref);
-    if (!r?.ok) throw new Error(r?.error ?? "paste falhou");
+    if (!r?.ok) throw new Error(r?.error ?? "paste failed");
     const settled = await this.#afterAction(noWait);
     return { ...r, settled };
   }
 
   async press(key, { noWait = false } = {}) {
     const info = KEYS[key] ?? (key.length === 1 ? { key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), text: key } : null);
-    if (!info) throw new Error(`tecla desconhecida: ${key} (use ${Object.keys(KEYS).join(", ")} ou um único caractere)`);
+    if (!info) throw new Error(`unknown key: ${key} (use ${Object.keys(KEYS).join(", ")} or a single character)`);
     const common = { key: info.key, code: info.code, windowsVirtualKeyCode: info.keyCode, nativeVirtualKeyCode: info.keyCode };
     await this.send("Input.dispatchKeyEvent", { type: info.text ? "keyDown" : "rawKeyDown", text: info.text, ...common });
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...common });
@@ -485,7 +486,7 @@ export class Browser {
     return { ok: true, settled };
   }
 
-  // --- ações por intenção --------------------------------------------------
+  // --- intent-based actions ------------------------------------------------
 
   #labelRe(pattern) {
     const m = /^\/(.*)\/([a-z]*)$/s.exec(pattern);
@@ -499,9 +500,9 @@ export class Browser {
 
   async clickLabel(pattern, { strict = false, noWait = false } = {}) {
     const hits = await this.findLabel(pattern);
-    if (!hits.length) throw new Error(`nenhum elemento com label casando /${pattern}/`);
+    if (!hits.length) throw new Error(`no element with a label matching /${pattern}/`);
     if (strict && hits.length > 1) {
-      throw new Error(`ambíguo (${hits.length}): ${hits.map((h) => JSON.stringify(h.label)).join(", ")}`);
+      throw new Error(`ambiguous (${hits.length}): ${hits.map((h) => JSON.stringify(h.label)).join(", ")}`);
     }
     const res = await this.click(hits[0].ref, { noWait });
     return { ...res, label: hits[0].label, matches: hits.length };
@@ -523,7 +524,7 @@ export class Browser {
       }
       await sleep(pollMs);
     }
-    throw new Error(`wait-until esgotou ${timeout}ms: ${expression} (último: ${JSON.stringify(last)})`);
+    throw new Error(`wait-until timed out after ${timeout}ms: ${expression} (last: ${JSON.stringify(last)})`);
   }
 
   async waitLabel(pattern, { timeout = 15_000 } = {}) {
@@ -533,13 +534,13 @@ export class Browser {
       if (hits.length) return { ok: true, ...hits[0], waitedMs: Date.now() - start };
       await sleep(120);
     }
-    throw new Error(`wait-label esgotou ${timeout}ms: /${pattern}/`);
+    throw new Error(`wait-label timed out after ${timeout}ms: /${pattern}/`);
   }
 
   /**
-   * Espera uma chamada de rede. `matchRecentMs` cobre a corrida clássica: o
-   * request disparou ANTES do comando chegar aqui — olha o buffer recente e os
-   * requests em voo antes de assinar os novos.
+   * Waits for a network call. `matchRecentMs` covers the classic race: the
+   * request fired BEFORE the command got here, so it looks at the recent buffer
+   * and the in-flight requests before subscribing to new ones.
    */
   waitRequest(pattern, { method, timeoutMs = 30_000, matchRecentMs = 3_000 } = {}) {
     const re = toRegExp(pattern);
@@ -553,7 +554,7 @@ export class Browser {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.netWaiters.delete(w);
-        reject(new Error(`wait-request esgotou ${timeoutMs}ms: ${pattern}${method ? ` [${method}]` : ""}`));
+        reject(new Error(`wait-request timed out after ${timeoutMs}ms: ${pattern}${method ? ` [${method}]` : ""}`));
       }, timeoutMs);
       const w = (rec) => {
         if (!ok(rec)) return;
@@ -565,9 +566,9 @@ export class Browser {
     });
   }
 
-  // --- visão ---------------------------------------------------------------
+  // --- vision --------------------------------------------------------------
 
-  /** Screenshot vision-friendly: JPEG já redimensionado pelo próprio Chrome. */
+  /** Vision-friendly screenshot: a JPEG already resized by Chrome itself. */
   async see({ ref, maxPx = 512, quality = 80 } = {}) {
     let clip;
     if (ref) {
@@ -576,7 +577,7 @@ export class Browser {
         await this.eval(SNAPSHOT, { awaitPromise: false }).catch(() => {});
         box = await this.eval(boxJs(ref), { awaitPromise: false });
       }
-      if (!box) throw new Error(`ref não encontrado: ${ref}`);
+      if (!box) throw new Error(`ref not found: ${ref}`);
       clip = { x: box.x, y: box.y, width: Math.max(box.width, 1), height: Math.max(box.height, 1) };
     } else {
       const m = await this.send("Page.getLayoutMetrics");
@@ -615,13 +616,13 @@ export class Browser {
     return { path: out, bytes: Buffer.byteLength(data, "base64") };
   }
 
-  // --- fim -----------------------------------------------------------------
+  // --- end -----------------------------------------------------------------
 
   async close() {
     try {
       await this.cdp.send("Browser.close");
     } catch {
-      /* já morreu */
+      /* already dead */
     }
     await sleep(50);
     if (this.child.exitCode === null) this.child.kill("SIGKILL");

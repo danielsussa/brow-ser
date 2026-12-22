@@ -1,8 +1,8 @@
-// Daemon: dono do único Chrome desta pasta. Fala JSON-por-linha num unix socket
-// dentro de .brow/. Sem porta, sem nome global — dois repos nunca se enxergam.
+// Daemon: owner of this folder's only Chrome. Speaks JSON-per-line on a unix
+// socket inside .brow/. No port, no global name: two repos never see each other.
 //
-// Comandos são SERIALIZADOS: uma aba só, então intercalar ações de dois
-// clientes daria corrida silenciosa. A fila torna isso impossível.
+// Commands are SERIALIZED: there is a single tab, so interleaving actions from
+// two clients would be a silent race. The queue makes that impossible.
 import { createServer } from "node:net";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { Browser } from "./browser.js";
@@ -18,7 +18,7 @@ let shuttingDown = false;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
-/** Serializa: cada comando espera o anterior terminar. */
+/** Serializes: each command waits for the previous one to finish. */
 function enqueue(fn) {
   const run = queue.then(fn, fn);
   queue = run.then(
@@ -85,9 +85,9 @@ const NO_BROWSER = new Set(["ping", "info", "shutdown"]);
 async function handle(req) {
   lastActivity = Date.now();
   const fn = HANDLERS[req.cmd];
-  if (!fn) throw new Error(`comando desconhecido: ${req.cmd}`);
+  if (!fn) throw new Error(`unknown command: ${req.cmd}`);
   if (NO_BROWSER.has(req.cmd)) return fn(browser, req);
-  if (!browser || !browser.alive) throw new Error("chrome não está vivo");
+  if (!browser || !browser.alive) throw new Error("chrome is not alive");
   return fn(browser, req);
 }
 
@@ -163,7 +163,7 @@ async function main() {
   if (IDLE_MS > 0) {
     const tick = Math.min(30_000, Math.max(2_000, Math.floor(IDLE_MS / 4)));
     setInterval(() => {
-      if (Date.now() - lastActivity > IDLE_MS) shutdown(`ocioso > ${IDLE_MS / 1000}s`);
+      if (Date.now() - lastActivity > IDLE_MS) shutdown(`idle > ${IDLE_MS / 1000}s`);
     }, tick).unref();
   }
 
@@ -173,6 +173,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  log("boot falhou:", e?.stack ?? e);
+  log("boot failed:", e?.stack ?? e);
   process.exit(1);
 });

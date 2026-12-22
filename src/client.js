@@ -1,5 +1,5 @@
-// Cliente: conecta no daemon da pasta ou sobe um. Auto-spawn com lock de
-// arquivo pra dois comandos simultâneos não subirem dois Chromes.
+// Client: connects to the folder's daemon or starts one. Auto-spawn with a
+// file lock so two simultaneous commands don't start two Chromes.
 import { createConnection } from "node:net";
 import { closeSync, existsSync, openSync, statSync, unlinkSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -12,8 +12,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function connect(path, timeoutMs = 1000) {
   return new Promise((resolve) => {
     let done = false;
-    // O timer PRECISA morrer no sucesso: sem isso ele segura o event loop e
-    // todo comando de CLI ficava ~500ms mais lento do que a resposta real.
+    // The timer MUST die on success: otherwise it holds the event loop and
+    // every CLI command was ~500ms slower than the real response.
     const timer = setTimeout(() => {
       if (done) return;
       sock.destroy();
@@ -44,16 +44,16 @@ function spawnDaemon(p) {
   const child = spawn(process.execPath, [DAEMON], {
     detached: true,
     stdio: ["ignore", fd, fd],
-    // BROW_HOME explícito: o daemon roda com cwd dentro de .brow/, então se ele
-    // re-derivasse a pasta pelo cwd acabaria criando .brow/.brow. Quem decide
-    // qual é a pasta é o cliente, uma vez só — inclusive a da sessão.
+    // Explicit BROW_HOME: the daemon runs with its cwd inside .brow/, so if it
+    // re-derived the folder from the cwd it would end up creating .brow/.brow.
+    // The client decides which folder it is, exactly once, the session's included.
     env: { ...process.env, BROW_HOME: p.STATE_DIR, BROW_SESSION: "" },
     cwd: p.STATE_DIR,
   });
   child.unref();
   closeSync(fd);
-  // Enquanto ESTE processo viver ainda recebemos o exit do filho — usamos pra
-  // falhar em 1s em vez de esperar o timeout inteiro quando o boot quebra.
+  // While THIS process lives we still get the child's exit; we use it to
+  // fail in 1s instead of waiting the whole timeout when boot breaks.
   const died = { code: null };
   child.once("exit", (code) => {
     died.code = code ?? 1;
@@ -64,7 +64,7 @@ function spawnDaemon(p) {
   return died;
 }
 
-/** Lock cru: quem cria o arquivo sobe o daemon; o resto só espera. */
+/** Raw lock: whoever creates the file starts the daemon; the rest just wait. */
 function acquireLock(p) {
   try {
     if (existsSync(p.LOCK_FILE) && Date.now() - statSync(p.LOCK_FILE).mtimeMs > 60_000) unlinkSync(p.LOCK_FILE);
@@ -74,7 +74,7 @@ function acquireLock(p) {
     return true;
   } catch (e) {
     if (e.code === "EEXIST") return false;
-    throw e; // ENOENT/EACCES é bug de setup, não concorrência — não engolir
+    throw e; // ENOENT/EACCES is a setup bug, not contention: don't swallow it
   }
 }
 const releaseLock = (p) => {
@@ -93,7 +93,7 @@ async function ensureDaemon(p, { timeoutMs = 45_000 } = {}) {
   if (mine) {
     try {
       if (existsSync(p.SOCKET_PATH)) {
-        // Socket fantasma (daemon morreu sem limpar): remove antes de subir.
+        // Stale socket (the daemon died without cleaning up): remove it before starting.
         try {
           unlinkSync(p.SOCKET_PATH);
         } catch {}
@@ -115,17 +115,17 @@ async function ensureDaemon(p, { timeoutMs = 45_000 } = {}) {
     }
     if (died?.code != null) {
       releaseLock(p);
-      throw new Error(`daemon morreu no boot (code=${died.code}) — veja ${p.LOG_FILE}`);
+      throw new Error(`daemon died on boot (code=${died.code}) — see ${p.LOG_FILE}`);
     }
   }
   if (mine) releaseLock(p);
-  throw new Error(`daemon não subiu em ${timeoutMs / 1000}s — veja ${p.LOG_FILE}`);
+  throw new Error(`daemon did not start in ${timeoutMs / 1000}s — see ${p.LOG_FILE}`);
 }
 
 /**
- * Conexão persistente: um socket serve N comandos (usado pela lib e pelo MCP).
- * `name` escolhe a sessão — cada uma é um daemon/Chrome/perfil separado.
- * Omitido = `$BROW_SESSION` ou "default" (a própria `.brow/`).
+ * Persistent connection: one socket serves N commands (used by the lib and the MCP).
+ * `name` picks the session: each one is a separate daemon/Chrome/profile.
+ * Omitted = `$BROW_SESSION` or "default" (`.brow/` itself).
  */
 export class Session {
   constructor(name) {
@@ -161,7 +161,7 @@ export class Session {
       }
     });
     const fail = () => {
-      for (const [, p] of this.pending) p.reject(new Error("conexão com o daemon caiu"));
+      for (const [, p] of this.pending) p.reject(new Error("connection to the daemon dropped"));
       this.pending.clear();
       this.sock = null;
       this.buf = "";
@@ -187,7 +187,7 @@ export class Session {
   }
 }
 
-/** Testa se o daemon da sessão está de pé SEM subir um. */
+/** Checks whether the session's daemon is up WITHOUT starting one. */
 export async function probe(name) {
   const sock = await connect(sessionPaths(name).SOCKET_PATH, 400);
   if (!sock) return false;
@@ -196,9 +196,9 @@ export async function probe(name) {
 }
 
 /**
- * Derruba o daemon da sessão e só volta quando o socket sumiu de verdade —
- * senão o próximo comando reconecta num daemon que está morrendo.
- * Devolve false se ela já não estava rodando.
+ * Stops the session's daemon and only returns once the socket is really gone.
+ * Otherwise the next command reconnects to a dying daemon.
+ * Returns false if it was not running.
  */
 export async function stopSession(name, { timeoutMs = 10_000 } = {}) {
   if (!(await probe(name))) return false;
@@ -210,19 +210,19 @@ export async function stopSession(name, { timeoutMs = 10_000 } = {}) {
     if (!(await probe(name))) return true;
     await sleep(100);
   }
-  throw new Error(`sessão ${s.name}: daemon não desligou no tempo esperado`);
+  throw new Error(`session ${s.name}: daemon did not shut down in time`);
 }
 
-/** Sessões em disco desta pasta, com quem está de pé agora. */
+/** This folder's sessions on disk, with which are up right now. */
 export async function sessions() {
   return Promise.all(
     listSessions().map(async (name) => ({ name, running: await probe(name), dir: sessionPaths(name).STATE_DIR }))
   );
 }
 
-// Preguiçoso: um $BROW_SESSION inválido vira erro na chamada, não no import.
+// Lazy: an invalid $BROW_SESSION becomes an error on the call, not on import.
 let shared = null;
-/** Chamada avulsa contra o daemon da sessão default (sobe se preciso). */
+/** One-off call against the default session's daemon (starts it if needed). */
 export const call = (cmd, params) => (shared ??= new Session()).call(cmd, params);
 export const closeShared = () => shared?.close();
 export { SOCKET_PATH, LOG_FILE, STATE_DIR };

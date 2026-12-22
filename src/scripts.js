@@ -1,19 +1,20 @@
-// JS injetado na página. Isto é o coração "AI-friendly" do handoff, portado pra
-// rodar sob CDP puro: nada aqui depende de Playwright/Electron.
+// JS injected into the page. This is the "AI-friendly" heart of handoff, ported
+// to run under plain CDP: nothing here depends on Playwright/Electron.
 //
-//  - BOOTSTRAP: __brow.lastMutation (MutationObserver), num mundo isolado =
-//    metade DOM do contrato "página pronta" (a metade rede vem do daemon).
-//    Mais o guard de single-tab pra target=_blank.
-//  - SNAPSHOT: elementos interativos com `id` sequencial + `sid` determinístico
-//    (FNV-1a de role|label|ancestor-chain|sibling-index) que sobrevive a
-//    re-render de SPA.
-//  - probeJs/clickJs/typeJs/...: resolução de ref e ações de fallback.
+//  - BOOTSTRAP: __brow.lastMutation (MutationObserver), in an isolated world =
+//    the DOM half of the "page ready" contract (the network half comes from the
+//    daemon). Plus the single-tab guard for target=_blank.
+//  - SNAPSHOT: interactive elements with a sequential `id` + a deterministic
+//    `sid` (FNV-1a of role|label|ancestor-chain|sibling-index) that survives
+//    SPA re-renders.
+//  - probeJs/clickJs/typeJs/...: ref resolution and fallback actions.
 
-// Roda num MUNDO ISOLADO (worldName TRACKER_WORLD), não no mundo da página:
-// nada aqui pode alterar globais do site. Wrapper de fetch/XHR/setTimeout e
-// window.open sobrescrito são detectáveis (o anti-bot do YouTube corta o vídeo
-// em ~40s quando vê fetch não-nativo). Requests em voo vêm dos eventos Network
-// no daemon; aqui fica só o que se vê pelo DOM (compartilhado entre mundos).
+// Runs in an ISOLATED WORLD (worldName TRACKER_WORLD), not in the page's world:
+// nothing here can change the site's globals. A fetch/XHR/setTimeout wrapper and
+// an overridden window.open are detectable (YouTube's anti-bot cuts the video
+// at ~40s when it sees a non-native fetch). In-flight requests come from the
+// Network events in the daemon; only what can be seen through the DOM (shared
+// between worlds) stays here.
 export const TRACKER_WORLD = "__brow";
 
 export const BOOTSTRAP = /* js */ `
@@ -33,9 +34,10 @@ export const BOOTSTRAP = /* js */ `
   startObserver();
 
   // --- single tab -----------------------------------------------------------
-  // target=_blank vira navegação aqui mesmo (o DOM é compartilhado, então dá
-  // pra fazer do mundo isolado). window.open não dá sem tocar no global do
-  // site: fica com o watchdog de Target.targetCreated no daemon.
+  // target=_blank becomes navigation right here (the DOM is shared, so it can
+  // be done from the isolated world). window.open can't be handled without
+  // touching the site's global: that is left to the Target.targetCreated
+  // watchdog in the daemon.
   try {
     document.addEventListener('click', (e) => {
       const t = e.target;
@@ -96,7 +98,7 @@ export const SNAPSHOT = /* js */ `
     return el.getAttribute('title') || el.getAttribute('alt') || '';
   };
 
-  // FNV-1a → 8 hex. Determinístico, sem deps, sem async.
+  // FNV-1a → 8 hex. Deterministic, no deps, no async.
   const hash = (s) => {
     let h = 0x811c9dc5;
     for (let i = 0; i < s.length; i++) {
@@ -125,8 +127,8 @@ export const SNAPSHOT = /* js */ `
     return parts.join('/');
   };
 
-  // Limpa marcas do snapshot anterior: um elemento que saiu do selector (ficou
-  // escondido, mudou de role) não pode continuar respondendo por um ref antigo.
+  // Clears the previous snapshot's marks: an element that left the selector
+  // (got hidden, changed role) must not keep answering for an old ref.
   document.querySelectorAll('[data-brow-id],[data-brow-sid],[data-brow-ref]').forEach((n) => {
     n.removeAttribute('data-brow-id');
     n.removeAttribute('data-brow-sid');
@@ -176,8 +178,8 @@ export const SNAPSHOT = /* js */ `
 })();
 `;
 
-// --- helpers de ref ---------------------------------------------------------
-// `ref` é o `id` (data-brow-id) OU o `sid` (data-brow-sid) do último snapshot.
+// --- ref helpers ------------------------------------------------------------
+// `ref` is the `id` (data-brow-id) OR the `sid` (data-brow-sid) from the last snapshot.
 const LOOKUP = `
   const q = (s) => document.querySelector(s);
   const esc = (v) => String(v).replace(/"/g, '\\\\"');
@@ -186,8 +188,8 @@ const LOOKUP = `
     || q('[data-brow-sid="' + esc(ref) + '"]');
 `;
 
-// Resolução do alvo clicável: um wrapper visual sem handler (card JSF, div de
-// SPA) resolve pro descendente que realmente clica. Regra do handoff.
+// Clickable target resolution: a visual wrapper with no handler (a JSF card,
+// an SPA div) resolves to the descendant that actually clicks. A handoff rule.
 const RESOLVE_TARGET = `
   const directly = (n) => (
     /^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY|LABEL)$/.test(n.tagName) ||
@@ -201,7 +203,7 @@ const RESOLVE_TARGET = `
   };
 `;
 
-/** Mede o elemento e diz se um clique REAL naquele ponto acerta ele. */
+/** Measures the element and says whether a REAL click at that point hits it. */
 export function probeJs(ref) {
   return `(() => {
     const ref = ${JSON.stringify(ref)};
@@ -227,7 +229,7 @@ export function probeJs(ref) {
   })()`;
 }
 
-/** Fallback de click por dispatch JS (quando o hit-test real falha). */
+/** Click fallback by JS dispatch (when the real hit-test fails). */
 export function clickJs(ref) {
   return `(() => {
     const ref = ${JSON.stringify(ref)};
@@ -241,7 +243,7 @@ export function clickJs(ref) {
   })()`;
 }
 
-/** Foca o elemento (pré-requisito do type via input real). */
+/** Focuses the element (a prerequisite for type via real input). */
 export function focusJs(ref, { clear = false } = {}) {
   return `(() => {
     const ref = ${JSON.stringify(ref)};
@@ -265,7 +267,7 @@ export function focusJs(ref, { clear = false } = {}) {
   })()`;
 }
 
-/** Fallback de type: setter nativo + input/change (React-safe). */
+/** Type fallback: native setter + input/change (React-safe). */
 export function setValueJs(ref, text) {
   const lit = JSON.stringify(text);
   return `(() => {
@@ -287,7 +289,7 @@ export function setValueJs(ref, text) {
   })()`;
 }
 
-/** Lê o valor atual — usado pra verificar se o input real "pegou". */
+/** Reads the current value, used to check whether the real input "took". */
 export function readValueJs(ref) {
   return `(() => {
     const ref = ${JSON.stringify(ref)};
@@ -297,7 +299,7 @@ export function readValueJs(ref) {
   })()`;
 }
 
-/** Paste sintético: ClipboardEvent + DataTransfer. Lexical/Slate/ProseMirror. */
+/** Synthetic paste: ClipboardEvent + DataTransfer. Lexical/Slate/ProseMirror. */
 export function pasteJs(ref, text) {
   const lit = JSON.stringify(text);
   return `(() => {
@@ -309,9 +311,9 @@ export function pasteJs(ref, text) {
     const dt = new DataTransfer();
     dt.setData('text/plain', ${lit});
     const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
-    // Editor rico (Lexical/ProseMirror/Quill) trata o paste e chama
-    // preventDefault. Input/textarea comum ignora ClipboardEvent sintetico:
-    // handled=false ali e o esperado -- nesse caso use type.
+    // A rich editor (Lexical/ProseMirror/Quill) handles the paste and calls
+    // preventDefault. A plain input/textarea ignores a synthetic ClipboardEvent:
+    // handled=false is expected there -- in that case use type.
     const delivered = el.dispatchEvent(ev);
     return { ok: true, handled: !delivered };
   })()`;
@@ -332,7 +334,7 @@ export function hoverJs(ref) {
   })()`;
 }
 
-/** Bounding box em coordenadas de PÁGINA (pro clip do screenshot). */
+/** Bounding box in PAGE coordinates (for the screenshot clip). */
 export function boxJs(ref) {
   return `(() => {
     const ref = ${JSON.stringify(ref)};
@@ -345,9 +347,9 @@ export function boxJs(ref) {
 }
 
 /**
- * Acha elementos interativos cujo label casa com o regex. Entre empates prefere
- * o label MAIS CURTO — wrappers (JSF, cards) concatenam o texto dos filhos, e o
- * match curto é quase sempre o elemento real.
+ * Finds interactive elements whose label matches the regex. Among ties it
+ * prefers the SHORTEST label: wrappers (JSF, cards) concatenate their children's
+ * text, and the short match is almost always the real element.
  */
 export function findByLabelJs(pattern, flags) {
   return `(() => {
@@ -375,7 +377,7 @@ export function findByLabelJs(pattern, flags) {
       hits.push({ el: el, label: label });
     }
     hits.sort((a, b) => a.label.length - b.label.length);
-    // marca só os que interessam, sem re-numerar o snapshot inteiro
+    // mark only the ones that matter, without renumbering the whole snapshot
     return hits.slice(0, 8).map((h, i) => {
       const key = '@' + i;
       h.el.setAttribute('data-brow-ref', key);

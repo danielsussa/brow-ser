@@ -1,27 +1,28 @@
-// API de biblioteca. Mesma superfície do CLI, pra o agente escrever script em
-// vez de encadear shell. Conecta no daemon da pasta (sobe se preciso).
+// Library API. Same surface as the CLI, so the agent can write a script
+// instead of chaining shell calls. Connects to the folder's daemon (starts it
+// if needed).
 //
-//   new Brow()          sessão default (ou $BROW_SESSION)
-//   new Brow("login")   outro Chrome, outro perfil, em .brow/sessions/login/
+//   new Brow()          default session (or $BROW_SESSION)
+//   new Brow("login")   another Chrome, another profile, in .brow/sessions/login/
 import { Session, probe, sessions, stopSession } from "./client.js";
 import { STATE_DIR, SOCKET_PATH, LOG_FILE, PROFILE_DIR, DOWNLOADS_DIR } from "./paths.js";
 
 export class Brow {
-  /** @param {Session | string} [session] instância pronta ou nome da sessão */
+  /** @param {Session | string} [session] a ready instance or a session name */
   constructor(session) {
     this.session = session instanceof Session ? session : new Session(session);
   }
 
-  /** Nome normalizado da sessão ("default" quando omitida). */
+  /** The session's normalized name ("default" when omitted). */
   get name() {
     return this.session.name;
   }
-  /** Caminhos da pasta de estado desta sessão. */
+  /** Paths of this session's state folder. */
   get paths() {
     return this.session.paths;
   }
 
-  /** Escotilha: qualquer comando do protocolo, cru. */
+  /** Escape hatch: any protocol command, raw. */
   call(cmd, params) {
     return this.session.call(cmd, params);
   }
@@ -84,7 +85,7 @@ export class Brow {
     return this.call("press", { key, ...opts });
   }
 
-  /** Sem ms: espera a página assentar. Com ms: dorme. */
+  /** No ms: wait for the page to settle. With ms: sleep. */
   wait(ms) {
     return this.call("wait", ms == null ? {} : { ms });
   }
@@ -110,14 +111,14 @@ export class Brow {
     return this.call("screenshot", opts);
   }
 
-  /** Fecha só a conexão — o Chrome continua de pé pro próximo comando. */
+  /** Closes only the connection: Chrome stays up for the next command. */
   disconnect() {
     this.session.close();
   }
   /**
-   * Mata o Chrome e o daemon desta sessão, e só volta quando o socket
-   * sumiu de verdade — senão o próximo comando reconecta num daemon que
-   * está morrendo e leva "conexão caiu" na cara.
+   * Kills this session's Chrome and daemon, and only returns once the socket
+   * is really gone. Otherwise the next command reconnects to a dying daemon
+   * and gets "connection dropped" thrown at it.
    */
   async shutdown(opts) {
     this.session.close();
@@ -125,7 +126,7 @@ export class Brow {
   }
 }
 
-/** Instância pronta, ligada à sessão default da pasta corrente. */
+/** A ready instance, bound to the current folder's default session. */
 export const brow = new Brow();
 
 export { Session, probe, sessions, stopSession };

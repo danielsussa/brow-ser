@@ -1,7 +1,7 @@
 export interface SnapshotElement {
-  /** Índice sequencial. Vale só até o próximo snapshot. */
+  /** Sequential index. Valid only until the next snapshot. */
   id: string;
-  /** Hash determinístico de role|label|ancestrais|posição. Sobrevive a re-render. */
+  /** Deterministic hash of role|label|ancestors|position. Survives re-renders. */
   sid: string;
   tag: string;
   role: string;
@@ -18,11 +18,11 @@ export interface Snapshot {
   url: string;
   title: string;
   elements: SnapshotElement[];
-  /** innerText do body, cortado em 4000 chars. */
+  /** The body's innerText, cut at 4000 chars. */
   text: string;
 }
 
-/** Heurística declarada: por que o wait parou, e quanto esperou. */
+/** A declared heuristic: why the wait stopped, and how long it waited. */
 export interface Settled {
   reason: "quiet" | "timeout" | "no-tracker";
   waitedMs: number;
@@ -30,7 +30,7 @@ export interface Settled {
 
 export interface ActionResult {
   ok: true;
-  /** "real" = Input.dispatchMouseEvent/KeyEvent. "js" = fallback por dispatch. */
+  /** "real" = Input.dispatchMouseEvent/KeyEvent. "js" = dispatch fallback. */
   via?: "real" | "js";
   label?: string;
   settled?: Settled;
@@ -50,7 +50,7 @@ export interface SeeResult {
   width: number;
   height: number;
   bytes: number;
-  /** JPEG em base64, pronto pra colar num prompt. */
+  /** Base64 JPEG, ready to paste into a prompt. */
   base64: string;
 }
 
@@ -72,19 +72,19 @@ export interface LabelHit {
   tag: string;
 }
 
-/** ref = `id` ou `sid` do snapshot (ou o ref efêmero devolvido por find). */
+/** ref = the snapshot's `id` or `sid` (or the ephemeral ref returned by find). */
 export type Ref = string;
 
 export interface SessionInfo {
   name: string;
   running: boolean;
-  /** Pasta de estado da sessão: `.brow/` (default) ou `.brow/sessions/<nome>/`. */
+  /** The session's state folder: `.brow/` (default) or `.brow/sessions/<name>/`. */
   dir: string;
 }
 
-/** Conexão persistente com o daemon de uma sessão. */
+/** Persistent connection to a session's daemon. */
 export declare class Session {
-  /** Omitido = `$BROW_SESSION` ou "default". */
+  /** Omitted = `$BROW_SESSION` or "default". */
   constructor(name?: string);
   readonly name: string;
   readonly paths: Record<string, string>;
@@ -93,7 +93,7 @@ export declare class Session {
 }
 
 export declare class Brow {
-  /** Instância de Session ou nome da sessão. Cada sessão é um Chrome separado. */
+  /** A Session instance or a session name. Each session is a separate Chrome. */
   constructor(session?: Session | string);
   readonly name: string;
   readonly paths: Record<string, string>;
@@ -133,11 +133,11 @@ export declare class Brow {
 }
 
 export declare const brow: Brow;
-/** Daemon da sessão está de pé? Não sobe um. Omitida = default. */
+/** Is the session's daemon up? Does not start one. Omitted = default. */
 export declare function probe(session?: string): Promise<boolean>;
-/** Sessões em disco desta pasta ("default" sempre primeiro). */
+/** This folder's sessions on disk ("default" always first). */
 export declare function sessions(): Promise<SessionInfo[]>;
-/** Derruba a sessão; false se já não estava rodando. */
+/** Stops the session; false if it was not running. */
 export declare function stopSession(session?: string, opts?: { timeoutMs?: number }): Promise<boolean>;
 export declare const paths: {
   STATE_DIR: string;

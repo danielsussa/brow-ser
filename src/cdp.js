@@ -1,9 +1,10 @@
-// Transporte CDP por PIPE (fd 3 = nós escrevemos, fd 4 = nós lemos), mensagens
-// JSON terminadas em NUL. Sem WebSocket, sem HTTP, sem porta TCP aberta.
+// CDP transport over a PIPE (fd 3 = we write, fd 4 = we read), NUL-terminated
+// JSON messages. No WebSocket, no HTTP, no open TCP port.
 //
-// Por que pipe e não `--remote-debugging-port`: a porta é um endpoint que
-// QUALQUER processo da máquina pode conectar. O pipe só existe entre nós e o
-// nosso Chrome — é o que faz o isolamento por pasta ser real e não convenção.
+// Why a pipe and not `--remote-debugging-port`: the port is an endpoint that
+// ANY process on the machine can connect to. The pipe only exists between us
+// and our Chrome, which is what makes per-folder isolation real and not a
+// convention.
 
 const NUL = 0;
 
@@ -66,7 +67,7 @@ export class Cdp {
       try {
         h(msg.method, msg.params ?? {}, msg.sessionId);
       } catch {
-        /* handler não derruba o loop */
+        /* a handler never takes the loop down */
       }
     }
   }
@@ -79,15 +80,15 @@ export class Cdp {
     this.pending.clear();
   }
 
-  /** Assina eventos CDP. Retorna a função de unsubscribe. */
+  /** Subscribes to CDP events. Returns the unsubscribe function. */
   on(handler) {
     this.handlers.add(handler);
     return () => this.handlers.delete(handler);
   }
 
   /**
-   * Espera um evento específico. `predicate` opcional filtra por params.
-   * Resolve com params; rejeita no timeout.
+   * Waits for a specific event. The optional `predicate` filters by params.
+   * Resolves with params; rejects on timeout.
    */
   once(method, { timeout = 30_000, sessionId, predicate } = {}) {
     return new Promise((resolve, reject) => {
@@ -106,7 +107,7 @@ export class Cdp {
     });
   }
 
-  /** Envia um comando. `sessionId` ausente = domínio de browser. */
+  /** Sends a command. No `sessionId` = browser domain. */
   send(method, params = {}, sessionId) {
     if (this.closed) return Promise.reject(new CdpError(this.closeReason ?? "cdp closed"));
     const id = ++this.seq;
