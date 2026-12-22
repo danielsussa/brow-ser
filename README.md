@@ -1,330 +1,340 @@
 # brow
 
-Browser de **uma aba só**, **contido na pasta**, feito pra agente dirigir.
+A **single-tab** browser, **contained in its folder**, built for agents to drive.
 
-Deriva do [handoff](https://github.com/danielsussa/handoff) — mesma tese de camada
-AI-friendly, mas com o modelo operacional invertido: em vez de **um** daemon global
-que todos os agentes da máquina compartilham, aqui **cada pasta tem o seu**.
+It derives from [handoff](https://github.com/danielsussa/handoff): same thesis of
+an AI-friendly layer, but with the operating model inverted. Instead of **one**
+global daemon shared by every agent on the machine, here **each folder has its own**.
 
 ```bash
 ./brow nav example.com
 ./brow snap
 ./brow click-label "Learn more"
-./brow see --inline        # JPEG base64, cola no prompt
+./brow see --inline        # base64 JPEG, paste it into the prompt
 ```
 
-## O contrato de isolamento
+## The isolation contract
 
-Rodar o `brow` cria `.brow/` **no diretório de onde você rodou**, e é ali que
-tudo vive — sem procurar pasta pra cima, sem herdar daemon de repo pai:
+Running `brow` creates `.brow/` **in the directory you ran it from**, and that is
+where everything lives. It does not search parent folders and does not inherit a
+daemon from a parent repo:
 
 ```
 .brow/
-├── profile/      user-data-dir do Chrome (cookies, localStorage, logins)
-├── daemon.sock   unix socket — não é porta TCP, ninguém de fora alcança
+├── profile/      Chrome's user-data-dir (cookies, localStorage, logins)
+├── daemon.sock   unix socket, not a TCP port: nothing outside can reach it
 ├── daemon.pid
 ├── daemon.log
 ├── downloads/
 ├── shots/
-├── home/         $HOME do Chrome: crashpad, cert DB, cache de fontconfig
-├── tmp/          $TMPDIR do Chrome: scoped dirs, singleton lock
-├── run/          $XDG_RUNTIME_DIR do Chrome: dconf
+├── home/         Chrome's $HOME: crashpad, cert DB, fontconfig cache
+├── tmp/          Chrome's $TMPDIR: scoped dirs, singleton lock
+├── run/          Chrome's $XDG_RUNTIME_DIR: dconf
 └── crash/        --crash-dumps-dir
 ```
 
-Consequências, que são o ponto:
+The consequences, which are the point:
 
-- **Processo próprio.** O daemon spawna o Chrome dele. `brow stop` mata a árvore
-  inteira. Nenhum outro agente na máquina divide processo, memória ou perfil.
-- **Sem porta de debug.** O CDP vai por `--remote-debugging-pipe` (fd 3/4). Com
-  `--remote-debugging-port` qualquer processo da máquina poderia conectar; com
-  pipe, o canal existe só entre o daemon e o Chrome dele.
-- **Nem `$HOME` escapa.** Flag de linha de comando não contém tudo: por padrão o
-  Chrome grava crashpad em `~/.config/google-chrome/Crash Reports`, cert DB em
-  `~/.local/share/pki`, cache do dconf em `~/.cache`, e um scoped dir em `/tmp` —
-  todos compartilhados com qualquer outro Chrome da máquina. Aqui o processo
-  nasce com `HOME`, `XDG_*` e `TMPDIR` apontando pra dentro de `.brow/`, e sem
-  `DBUS_SESSION_BUS_ADDRESS`, então não encosta no bus da sessão do usuário.
-- **Sessão é da pasta.** Login feito no repo A não aparece no repo B. Reiniciar
-  o daemon não perde nada — o perfil está no disco, dentro da pasta.
-- **Rodou em outra pasta, é outro browser.** Inclusive um subdiretório: ele cria
-  o `.brow/` dele e sobe o daemon dele. Pra apontar dois lugares pro mesmo
-  estado, use `$BROW_HOME`.
+- **Its own process.** The daemon spawns its own Chrome. `brow stop` kills the
+  whole tree. No other agent on the machine shares a process, memory or profile.
+- **No debug port.** CDP goes over `--remote-debugging-pipe` (fd 3/4). With
+  `--remote-debugging-port` any process on the machine could connect; with a
+  pipe, the channel exists only between the daemon and its Chrome.
+- **Not even `$HOME` leaks.** Command-line flags don't contain everything: by
+  default Chrome writes crashpad to `~/.config/google-chrome/Crash Reports`, the
+  cert DB to `~/.local/share/pki`, the dconf cache to `~/.cache`, and a scoped
+  dir to `/tmp`, all shared with every other Chrome on the machine. Here the
+  process starts with `HOME`, `XDG_*` and `TMPDIR` pointing inside `.brow/`, and
+  without `DBUS_SESSION_BUS_ADDRESS`, so it never touches the user's session bus.
+- **The session belongs to the folder.** A login made in repo A does not show up
+  in repo B. Restarting the daemon loses nothing: the profile is on disk, inside
+  the folder.
+- **Run it in another folder and it is another browser.** That includes a
+  subdirectory: it creates its own `.brow/` and starts its own daemon. To point
+  two places at the same state, use `$BROW_HOME`.
 
-O único recurso compartilhado que sobra é o **binário** do Chrome em
-`/opt/google/chrome` — read-only, aberto por todo mundo. Nenhum arquivo fora de
-`.brow/` é criado ou modificado; dá pra conferir com:
+The only shared resource left is the Chrome **binary** in `/opt/google/chrome`,
+which is read-only and opened by everyone. No file outside `.brow/` is created or
+modified; you can check with:
 
 ```bash
 rm -rf .brow && T=$(date +%s) && ./brow nav example.com
 find ~/.config ~/.cache ~/.local /tmp -maxdepth 4 -newermt "@$T" 2>/dev/null
 ```
 
-O daemon se desliga sozinho depois de `BROW_IDLE` segundos ocioso (default 1800).
-`BROW_IDLE=0` desliga esse comportamento.
+The daemon shuts itself down after `BROW_IDLE` seconds of inactivity (default
+1800). `BROW_IDLE=0` turns that off.
 
-## Sessões
+## Sessions
 
-Cada daemon continua com **uma aba só**. Pra rodar várias coisas em paralelo na
-mesma pasta (dois agentes, duas contas, dois fluxos), use **sessões nomeadas**:
-cada uma é outro daemon, outro Chrome e outro perfil, em
-`.brow/sessions/<nome>/`, com o mesmo layout da raiz.
+Each daemon still has **a single tab**. To run several things in parallel in the
+same folder (two agents, two accounts, two flows), use **named sessions**: each
+one is another daemon, another Chrome and another profile, in
+`.brow/sessions/<name>/`, with the same layout as the root.
 
 ```bash
-./brow nav app.com                      # sessão default = a própria .brow/
+./brow nav app.com                      # default session = .brow/ itself
 ./brow --session admin nav app.com/admin
-./brow --session cliente nav app.com
-./brow sessions                         # quem existe e quem está de pé
-./brow --session admin stop             # ou: ./brow stop --all
+./brow --session customer nav app.com
+./brow sessions                         # which exist and which are up
+./brow --session admin stop             # or: ./brow stop --all
 ```
 
-- Sem `--session` (nem `$BROW_SESSION`), nada muda: é a sessão default.
-- O login de uma sessão **não** aparece na outra; cada perfil é separado.
-- O nome aceita letras, números, `_ . -`, até 32 caracteres.
-- `$BROW_SESSION` define a sessão padrão do processo. Serve pra fixar cada
-  agente na sua sessão sem passar o parâmetro em toda chamada.
+- Without `--session` (or `$BROW_SESSION`), nothing changes: it is the default
+  session.
+- A login in one session does **not** show up in another; each profile is separate.
+- The name accepts letters, numbers and `_ . -`, up to 32 characters.
+- `$BROW_SESSION` sets the default session for the process. Use it to pin each
+  agent to its own session without passing the flag on every call.
 
-## Instalação
+## Install
 
-Zero dependências. Precisa de Node ≥ 20 e um Chrome/Chromium no sistema
-(`google-chrome`, `chromium`, ou `$BROW_CHROME` apontando pro binário; um Chromium
-do cache do Playwright serve de fallback).
+Zero dependencies. It needs Node ≥ 20 and a Chrome/Chromium on the system
+(`google-chrome`, `chromium`, or `$BROW_CHROME` pointing at the binary; a Chromium
+from the Playwright cache works as a fallback).
 
 ```bash
-git clone <este repo> && cd brow-ser
-./brow nav example.com     # sobe o daemon na primeira chamada
+git clone <this repo> && cd brow-ser
+./brow nav example.com     # starts the daemon on the first call
 ```
 
-Pra usar de outro repo, aponte o binário — o `.brow/` nasce no cwd:
+To use it from another repo, point at the binary. The `.brow/` is created in the
+cwd:
 
 ```bash
-cd /meu/outro/repo
-/caminho/pra/brow-ser/brow nav example.com   # cria /meu/outro/repo/.brow/
+cd /my/other/repo
+/path/to/brow-ser/brow nav example.com   # creates /my/other/repo/.brow/
 ```
 
-Adicione `.brow/` ao `.gitignore` do repo que usar.
+Add `.brow/` to the `.gitignore` of any repo that uses it.
 
 ## CLI
 
 ```
 brow start [--headed]      brow stop [--all]      brow info      brow log [-n 50]
-brow sessions              --session <nome> em qualquer comando
+brow sessions              --session <name> on any command
 
 brow nav <url> [--no-wait]         brow url | title | status
 brow back | forward | reload
 
-brow snap [--json]                 elementos interativos + texto visível
-brow find <regex>                  lista o que casa com o label, sem clicar
+brow snap [--json]                 interactive elements + visible text
+brow find <regex>                  lists what matches the label, without clicking
 
 brow click <ref> [--no-wait]
 brow click-label <regex> [--strict] [--no-wait]
 brow hover <ref>
-brow type <ref> <texto> [--keep] [--no-wait]
-brow paste <ref> <texto>           ClipboardEvent sintético (editor rico)
-brow press <tecla>                 Enter Tab Escape Arrow* Space ... ou 1 char
+brow type <ref> <text> [--keep] [--no-wait]
+brow paste <ref> <text>            synthetic ClipboardEvent (rich editors)
+brow press <key>                   Enter Tab Escape Arrow* Space ... or 1 char
 
-brow wait [ms]                     sem ms = espera a página assentar
+brow wait [ms]                     no ms = wait for the page to settle
 brow wait-label <regex> [--timeout 15000]
 brow wait-until '<js>' [--timeout 15000]
 brow wait-request <glob|/re/> [--method POST] [--timeout] [--match-recent]
 
 brow see [--ref X] [--max 512] [--quality 80] [--inline] [--out P]
 brow shot [--out P] [--full]
-brow upload <css> <arquivo...>   # arquivos locais num <input type=file> (DOM.setFileInputFiles)
+brow upload <css> <file...>      # local files into an <input type=file> (DOM.setFileInputFiles)
 brow exec '<js>'
 ```
 
-### ref: o `id` e o `sid`
+### ref: the `id` and the `sid`
 
-`brow snap` numera os elementos e também dá a cada um um `sid` — hash
-determinístico de `role | label | cadeia de ancestrais | posição entre irmãos`.
+`brow snap` numbers the elements and also gives each one a `sid`: a
+deterministic hash of `role | label | ancestor chain | position among siblings`.
 
 ```
-    0 f3c2775c input "Nome"
-    3 e40ec193 button [button] "Continuar"
+    0 f3c2775c input "Name"
+    3 e40ec193 button [button] "Continue"
    ^^ ^^^^^^^^
    id sid
 ```
 
-O `id` vale até o próximo snapshot. O **`sid` sobrevive a re-render** — a SPA pode
-destruir e recriar o botão que o `sid` continua o mesmo. Guarde `sid` quando for
-referenciar um elemento entre turnos.
+The `id` is valid until the next snapshot. The **`sid` survives re-renders**: the
+SPA can destroy and recreate the button and the `sid` stays the same. Keep the
+`sid` when you refer to an element across turns.
 
-Todo comando que recebe `ref` aceita os dois. E se o ref não existir na página,
-o browser re-marca sozinho antes de desistir — então `nav` seguido direto de
-`click <sid>` funciona, sem `snap` no meio.
+Every command that takes a `ref` accepts both. And if the ref does not exist on
+the page, the browser re-marks the elements on its own before giving up, so `nav`
+followed directly by `click <sid>` works, with no `snap` in between.
 
-## Biblioteca
+## Library
 
 ```js
-import { brow } from "./src/index.js";
+import { brow, Brow } from "./src/index.js";
 
-await brow.nav("https://exemplo.com/login");
+await brow.nav("https://example.com/login");
 const { elements } = await brow.snap();
-const user = elements.find((e) => /usuário/i.test(e.label));
+const user = elements.find((e) => /username/i.test(e.label));
 
 await brow.type(user.sid, "daniel");
-await brow.clickLabel("^Entrar$", { noWait: true });
-await brow.waitRequest("*/api/session", { method: "POST" });   // status HTTP cirúrgico
-await brow.waitLabel("Minha conta");
+await brow.clickLabel("^Sign in$", { noWait: true });
+await brow.waitRequest("*/api/session", { method: "POST" });   // the exact HTTP status
+await brow.waitLabel("My account");
 
-// outra sessão = outro Chrome, roda em paralelo com a de cima
+// another session = another Chrome, runs in parallel with the one above
 const admin = new Brow("admin");
-await admin.nav("https://exemplo.com/admin");
+await admin.nav("https://example.com/admin");
 await admin.shutdown();
 ```
 
-Tipos em `src/index.d.ts`. `brow.call(cmd, params)` é a escotilha pro protocolo cru.
+Types are in `src/index.d.ts`. `brow.call(cmd, params)` is the escape hatch to the
+raw protocol.
 
 ## MCP
 
-Servidor stdio, 16 tools, sem dependência. No `.mcp.json` do repo que vai usar:
+A stdio server, 16 tools, no dependencies. In the `.mcp.json` of the repo that
+will use it:
 
 ```json
 {
   "mcpServers": {
-    "brow": { "command": "node", "args": ["/caminho/pra/brow-ser/src/mcp.js"] }
+    "brow": { "command": "node", "args": ["/path/to/brow-ser/src/mcp.js"] }
   }
 }
 ```
 
 `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_click_label`,
-`browser_type`, `browser_press`, `browser_hover`, `browser_see` (devolve a imagem
+`browser_type`, `browser_press`, `browser_hover`, `browser_see` (returns the image
 inline), `browser_wait_label`, `browser_wait_until`, `browser_wait_request`,
 `browser_exec`, `browser_history`, `browser_status`, `browser_sessions`,
 `browser_close`.
 
-Toda tool de browser aceita um `session` opcional. O servidor mantém uma conexão
-por sessão, então um agente pode tocar `session: "a"` e `session: "b"` em
-paralelo sem uma pisar na aba da outra. `browser_close` fecha o Chrome de uma
-sessão (o perfil fica no disco). Pra dar a cada agente a sua sessão por padrão:
+Every browser tool accepts an optional `session`. The server keeps one connection
+per session, so an agent can drive `session: "a"` and `session: "b"` in parallel
+without one stepping on the other's tab. `browser_close` closes a session's Chrome
+(the profile stays on disk). To give each agent its own session by default:
 
 ```json
-{ "brow": { "command": "node", "args": ["…/src/mcp.js"], "env": { "BROW_SESSION": "agente-1" } } }
+{ "brow": { "command": "node", "args": ["…/src/mcp.js"], "env": { "BROW_SESSION": "agent-1" } } }
 ```
 
-## Como funciona
+## How it works
 
 ```
   CLI / lib / MCP
-        │  JSON por linha
+        │  JSON per line
         ▼
-  .brow/daemon.sock  ──►  daemon.js   (fila serial: uma aba, um comando por vez)
-                              │  JSON terminado em NUL, fd 3/4
+  .brow/daemon.sock  ──►  daemon.js   (serial queue: one tab, one command at a time)
+                              │  NUL-terminated JSON, fd 3/4
                               ▼
                          Chrome (--remote-debugging-pipe)
                               │  Runtime.evaluate / Input.dispatch*
                               ▼
-                         a página
+                         the page
 ```
 
-Os primitivos que fazem a camada ser "AI-friendly" são **JS injetado**, não mágica
-de engine (`src/scripts.js`):
+The primitives that make the layer "AI-friendly" are **injected JS**, not engine
+magic (`src/scripts.js`):
 
-- **`__brow`** — um `MutationObserver` instalado no início de todo documento, num
-  **mundo isolado** (`worldName`): o site não enxerga nada do brow e nenhum global
-  dele é tocado. A metade "rede" do contrato de página pronta (fetch/XHR em voo)
-  vem dos eventos `Network.*` no daemon. Wrapper de `fetch`/XHR/`setTimeout` no
-  mundo da página é detectável — o YouTube corta o vídeo em ~40s quando vê
-  `fetch` não-nativo.
-- **snapshot** — varre os elementos interativos visíveis, marca `data-brow-id` /
-  `data-brow-sid`, devolve role/label/valor/opções + o texto visível.
-- **guard de aba única** — `target=_blank` vira navegação na mesma aba (pelo DOM,
-  do mundo isolado). `window.open` não é sobrescrito: o popup é fechado pelo
-  watchdog de `Target.targetCreated`, que adota a URL na aba de verdade.
+- **`__brow`**: a `MutationObserver` installed at the start of every document, in
+  an **isolated world** (`worldName`): the site sees nothing of brow and none of
+  its globals are touched. The "network" half of the page-ready contract
+  (in-flight fetch/XHR) comes from the `Network.*` events in the daemon. A
+  `fetch`/XHR/`setTimeout` wrapper in the page's world is detectable: YouTube cuts
+  the video at ~40s when it sees a non-native `fetch`.
+- **snapshot**: scans the visible interactive elements, marks `data-brow-id` /
+  `data-brow-sid`, and returns role/label/value/options plus the visible text.
+- **single-tab guard**: `target=_blank` becomes a navigation in the same tab
+  (through the DOM, from the isolated world). `window.open` is not overridden:
+  the popup is closed by the `Target.targetCreated` watchdog, which adopts its URL
+  in the real tab.
 
-### Input real, com queda pra JS
+### Real input, with a JS fallback
 
-`click`/`type`/`press` usam `Input.dispatchMouseEvent` / `dispatchKeyEvent` /
-`insertText` — input **real**, que passa por hit-test e dispara handler
-proprietário que só escuta evento nativo.
+`click`/`type`/`press` use `Input.dispatchMouseEvent` / `dispatchKeyEvent` /
+`insertText`: **real** input, which goes through hit-testing and fires proprietary
+handlers that only listen for native events.
 
-Antes de clicar, o browser mede o elemento e checa `elementFromPoint`. Se o ponto
-estiver coberto (modal, véu) ou o elemento fora da viewport, cai no dispatch JS,
-resolvendo wrapper visual → descendente clicável. O resultado diz qual caminho
-foi usado (`via: "real" | "js"`), então você nunca fica no escuro.
+Before clicking, the browser measures the element and checks `elementFromPoint`.
+If the point is covered (a modal, an overlay) or the element is outside the
+viewport, it falls back to JS dispatch, resolving visual wrapper → clickable
+descendant. The result says which path was used (`via: "real" | "js"`), so you
+are never left in the dark.
 
-### Contrato de "página pronta"
+### The "page ready" contract
 
-`settled` = fontes carregadas **+** zero fetch/XHR em voo **+** nenhum timer curto
-agendado na esteira de um request **+** DOM sem mutação — tudo isso sustentado por
-250ms. Toda ação mutativa espera isso por padrão (`--no-wait` pula).
+`settled` = fonts loaded **+** zero in-flight fetch/XHR **+** no short timer
+scheduled in the wake of a request **+** no DOM mutation, all of it sustained for
+250ms. Every mutating action waits for this by default (`--no-wait` skips it).
 
-O rastreio de timer fecha o padrão "o fetch terminou e o render local vem num
-`setTimeout(400)`": rede e DOM ficam os dois quietos nesse buraco, e um settled
-ingênuo devolveria cedo. Só contam timers agendados **enquanto tem request em voo
-ou logo depois de um terminar** — o ticker de uma página ociosa não entra, então
-isso não custa latência no caso comum.
+Timer tracking closes the pattern "the fetch finished and the local render comes
+in a `setTimeout(400)`": network and DOM are both quiet in that gap, and a naive
+settled would return early. Only timers scheduled **while a request is in flight
+or right after one finishes** count. The ticker of an idle page does not, so this
+costs no latency in the common case.
 
-Toda espera devolve **por que** parou, nunca só "ok":
+Every wait returns **why** it stopped, never just "ok":
 
-| `reason` | significado |
+| `reason` | meaning |
 |---|---|
-| `quiet` | rede e DOM assentaram de verdade |
-| `dom-busy` | rede assentou, mas o DOM não para (ticker, animação). Devolveu depois da janela de tolerância em vez de travar |
-| `timeout` | estourou o teto — a página não para (site cheio de anúncio) |
-| `no-tracker` | sem `__brow` no mundo isolado (`about:blank`, documento trocando) |
+| `quiet` | network and DOM really settled |
+| `dom-busy` | the network settled, but the DOM never stops (ticker, animation). It returned after the grace window instead of hanging |
+| `timeout` | hit the ceiling: the page never stops (an ad-heavy site) |
+| `no-tracker` | no `__brow` in the isolated world (`about:blank`, a document being swapped) |
 
-## O que veio do handoff, e o que mudou
+## What came from handoff, and what changed
 
-Herdado: snapshot com stableId, tracker de settled, ações por intenção
-(`click-label`/`wait-label`/`wait-until`), `wait-request`, `see`, paste sintético.
+Inherited: snapshot with a stable id, the settled tracker, intent-based actions
+(`click-label`/`wait-label`/`wait-until`), `wait-request`, `see`, synthetic paste.
 
-Mudou:
+Changed:
 
 | handoff | brow |
 |---|---|
-| daemon global em `~/.me/`, socket compartilhado | daemon por pasta, tudo em `<repo>/.brow/` |
-| multi-tab com claim de sessão (`eval "$(handoff session)"`) | uma aba por sessão; sessões são Chromes separados, sem claim, sem `--tab` |
-| Playwright + playwright-extra + stealth + sharp | CDP cru por pipe, **zero dependências** |
-| click/press por dispatch JS | input real, com queda pra JS quando o hit-test falha |
-| settled cego pra render em `setTimeout` (limitação documentada) | timer pós-request entra no contrato |
-| settled trava até o timeout em página que muta sempre | janela de tolerância → `dom-busy` |
+| global daemon in `~/.me/`, shared socket | one daemon per folder, everything in `<repo>/.brow/` |
+| multi-tab with session claims (`eval "$(handoff session)"`) | one tab per session; sessions are separate Chromes, no claim, no `--tab` |
+| Playwright + playwright-extra + stealth + sharp | raw CDP over a pipe, **zero dependencies** |
+| click/press by JS dispatch | real input, with a JS fallback when the hit-test fails |
+| settled blind to renders in `setTimeout` (a documented limitation) | post-request timers are part of the contract |
+| settled hangs until the timeout on a page that always mutates | grace window → `dom-busy` |
 
-Ficou de fora de propósito: multi-tab, replay log, Live View / handoff humano,
-stealth anti-bot, plugins de site.
+Left out on purpose: multi-tab, replay log, Live View / human handoff, anti-bot
+stealth, site plugins.
 
-## Limitações declaradas
+## Known limitations
 
-- **`paste` só serve pra editor rico.** Lexical/ProseMirror/Quill leem o
-  `clipboardData` do evento; `<input>` comum ignora `ClipboardEvent` sintético.
-  O retorno traz `handled: false` quando ninguém tratou — nesse caso use `type`.
-- **Sem stealth.** É Chrome de verdade com perfil persistente, o que já passa em
-  muito site, mas não tem `playwright-extra`/stealth plugin. Cloudflare Turnstile
-  vai barrar.
-- **`--headed` precisa de display.** No WSL sem X/Wayland, só headless.
-- **Site que nunca para de carregar** gasta o teto de settle (8s) em toda ação.
-  Nesses, use `--no-wait` + `wait-label`/`wait-request`.
-- **`iframe` cross-origin** não entra no snapshot (a sessão CDP é do frame
-  principal).
+- **`paste` only works for rich editors.** Lexical/ProseMirror/Quill read the
+  event's `clipboardData`; a plain `<input>` ignores a synthetic `ClipboardEvent`.
+  The result carries `handled: false` when nothing handled it. In that case use
+  `type`.
+- **No stealth.** It is a real Chrome with a persistent profile, which already
+  gets through on many sites, but there is no `playwright-extra`/stealth plugin.
+  Cloudflare Turnstile will block it.
+- **`--headed` needs a display.** On WSL without X/Wayland, headless only.
+- **A site that never stops loading** spends the settle ceiling (8s) on every
+  action. On those, use `--no-wait` + `wait-label`/`wait-request`.
+- **Cross-origin `iframe`s** are not in the snapshot (the CDP session belongs to
+  the main frame).
 
 ## Env
 
-| var | default | o quê |
+| var | default | what |
 |---|---|---|
-| `BROW_HOME` | `<cwd>/.brow` | onde mora o estado (todo o resto é derivado daqui) |
-| `BROW_SESSION` | `default` | sessão usada quando nenhuma é passada |
-| `BROW_CHROME` | autodetect | binário do Chrome |
-| `BROW_HEADED` | `0` | `1` abre janela |
-| `BROW_IDLE` | `1800` | segundos até desligar sozinho (`0` = nunca) |
+| `BROW_HOME` | `<cwd>/.brow` | where the state lives (everything else derives from it) |
+| `BROW_SESSION` | `default` | session used when none is passed |
+| `BROW_CHROME` | autodetect | Chrome binary |
+| `BROW_HEADED` | `0` | `1` opens a window |
+| `BROW_IDLE` | `1800` | seconds until it shuts itself down (`0` = never) |
 | `BROW_WIDTH` / `BROW_HEIGHT` | `1280` / `800` | viewport |
-| `BROW_SETTLE_TIMEOUT` | `8000` | teto do settle (ms) |
-| `BROW_QUIET_MS` | `250` | janela de silêncio exigida |
-| `BROW_DOM_GRACE_MS` | `600` | tolerância pra DOM que não para |
-| `BROW_NET_ECHO_MS` | `500` | depois do último fetch/XHR, quanto a rede ainda conta como ocupada (render que vem num timer curto) |
-| `BROW_LOAD_TIMEOUT` | `15000` | teto do DOMContentLoaded no `nav` |
-| `BROW_NO_SANDBOX` | — | `1` força `--no-sandbox` (o boot já tenta sozinho se o sandbox falhar) |
-| `BROW_CHROME_ARGS` | — | flags extras pro Chrome |
+| `BROW_SETTLE_TIMEOUT` | `8000` | settle ceiling (ms) |
+| `BROW_QUIET_MS` | `250` | required quiet window |
+| `BROW_DOM_GRACE_MS` | `600` | grace for a DOM that never stops |
+| `BROW_NET_ECHO_MS` | `500` | after the last fetch/XHR, how long the network still counts as busy (a render that comes in a short timer) |
+| `BROW_LOAD_TIMEOUT` | `15000` | DOMContentLoaded ceiling on `nav` |
+| `BROW_NO_SANDBOX` | — | `1` forces `--no-sandbox` (boot already retries with it if the sandbox fails) |
+| `BROW_CHROME_ARGS` | — | extra flags for Chrome |
 
-## Testes
+## Tests
 
 ```bash
 node test/smoke.mjs
 ```
 
-Sobe servidor e daemon próprios (`BROW_HOME` temporário, não encosta na sua
-sessão) e cobre: boot, **contenção do estado dentro da pasta**, sid estável entre
-re-renders, input real, fallback de clique ocluso, guard de aba única nos dois
-caminhos, render tardio pós-fetch, página com ticker, `wait-request`, `see`,
-persistência de sessão entre restarts, erro limpo sem derrubar o daemon, e
-sessões paralelas isoladas (Chromes e localStorage separados).
+It starts its own server and daemon (a temporary `BROW_HOME`, so it does not touch
+your session) and covers: boot, **state containment inside the folder**, stable
+sid across re-renders, real input, the occluded-click fallback, the single-tab
+guard on both paths, late render after a fetch, a page with a ticker,
+`wait-request`, `see`, session persistence across restarts, a clean error that
+does not take the daemon down, and isolated parallel sessions (separate Chromes
+and localStorage).
