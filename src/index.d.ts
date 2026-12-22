@@ -24,7 +24,7 @@ export interface Snapshot {
 
 /** A declared heuristic: why the wait stopped, and how long it waited. */
 export interface Settled {
-  reason: "quiet" | "timeout" | "no-tracker";
+  reason: "quiet" | "dom-busy" | "timeout" | "no-tracker";
   waitedMs: number;
 }
 
